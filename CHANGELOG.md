@@ -8,6 +8,8 @@ The save format has its own version number (currently 4) and changes independent
 
 ## Unreleased
 
+- Web interface: optional `EXTERNAL_ORIGIN` for Tailscale Serve and other reverse proxies,
+  with exact host/origin checks and Secure cookies for HTTPS sessions.
 - Web interface (`web/`): a local Node.js server that opens the handheld's `.srm` (path in
   `web/.env`), shows the codes and adds, renames, changes, moves and deletes accounts, saving in
   the console's format. See `web/README.md`.

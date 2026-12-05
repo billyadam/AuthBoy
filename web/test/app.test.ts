@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createApp } from "../server/app.ts";
+import { createApp, normalizeExternalOrigin } from "../server/app.ts";
 import { SaveStore } from "../server/store.ts";
 import { account, makeSave, password } from "./helpers.ts";
 
@@ -39,18 +39,18 @@ interface Reply
     json: Record<string, any>;
 }
 
-function request(method: string, route: string, options: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Reply>
+function request(method: string, route: string, options: { body?: unknown; headers?: Record<string, string>; port?: number } = {}): Promise<Reply>
 {
     return new Promise((resolve, reject) =>
     {
         const body = options.body === undefined ? undefined : JSON.stringify(options.body);
         const req = http.request({
             host: "127.0.0.1",
-            port,
+            port: options.port ?? port,
             method,
             path: route,
             headers: {
-                Host: `localhost:${port}`,
+                Host: `localhost:${options.port ?? port}`,
                 ...(body ? { "Content-Type": "application/json", Origin: origin } : {}),
                 ...options.headers,
             },
@@ -134,6 +134,9 @@ test("other host names are refused (DNS rebinding)", async () =>
 {
     const reply = await request("GET", "/api/status", { headers: { Host: `evil.example:${port}` } });
     assert.equal(reply.status, 421);
+
+    const tailscale = await request("GET", "/", { headers: { Host: "server.tailnet.ts.net:4441" } });
+    assert.equal(tailscale.status, 421);
 });
 
 test("changes need a same-origin JSON POST", async () =>
@@ -242,4 +245,80 @@ test("reveal requires a current revision and stale account actions don't touch t
     assert.equal(current.status, 200);
     assert.equal(current.json.label, "Beta");
     assert.deepEqual(await fs.readFile(file), saved);
+});
+
+test("external origin configuration accepts only HTTP(S) origins", () =>
+{
+    assert.equal(normalizeExternalOrigin("https://server.tailnet.ts.net:4441/"), "https://server.tailnet.ts.net:4441");
+    assert.equal(normalizeExternalOrigin("https://SERVER.tailnet.ts.net:443"), "https://server.tailnet.ts.net");
+    assert.equal(normalizeExternalOrigin("http://server.tailnet.ts.net:4441"), "http://server.tailnet.ts.net:4441");
+
+    for(const value of ["", "server.tailnet.ts.net:4441", "*", "ftp://server.example",
+        "https://user:password@server.example", "https://server.example/app", "https://server.example/?q=1",
+        "https://server.example/#fragment", "https://one.example,https://two.example"])
+    {
+        assert.throws(() => normalizeExternalOrigin(value), /EXTERNAL_ORIGIN/, value);
+    }
+});
+
+test("Tailscale proxy supports unlock, authenticated changes and lock with exact host/origin checks", async (t) =>
+{
+    const externalOrigin = "https://server.tailnet.ts.net:4441";
+    const externalHost = "server.tailnet.ts.net:4441";
+    const proxyPort = await freePort();
+    const file = path.join(dir, "proxy.srm");
+    const { sram } = await makeSave([account("GitHub", 1)]);
+    await fs.writeFile(file, sram);
+    const store = new SaveStore(file, 60 * 1000);
+    await store.refresh();
+    const proxyServer = createApp(store, { port: proxyPort, publicDir, externalOrigin });
+    await new Promise<void>((resolve) => proxyServer.listen(proxyPort, "127.0.0.1", resolve));
+    t.after(async () =>
+    {
+        store.lock();
+        await new Promise<void>((resolve, reject) => proxyServer.close((error) => error ? reject(error) : resolve()));
+    });
+
+    const headers = { Host: externalHost, Origin: externalOrigin };
+    const page = await request("GET", "/", { port: proxyPort, headers });
+    assert.equal(page.status, 200);
+    assert.equal((await request("GET", "/", { port: proxyPort })).status, 200);
+
+    for(const host of ["evil.example:4441", "server.tailnet.ts.net:4442", "server.tailnet.ts.net.evil.example:4441"])
+    {
+        const reply = await request("GET", "/", { port: proxyPort, headers: { Host: host } });
+        assert.equal(reply.status, 421, host);
+        assert.match(reply.json.message, /https:\/\/server\.tailnet\.ts\.net:4441/);
+    }
+
+    for(const origin of ["", "https://evil.example:4441", "http://server.tailnet.ts.net:4441",
+        "https://server.tailnet.ts.net:4442", `http://localhost:${proxyPort}`])
+    {
+        const reply = await request("POST", "/api/unlock", {
+            port: proxyPort, headers: { ...headers, Origin: origin }, body: { password } });
+        assert.equal(reply.status, 403, origin);
+    }
+
+    const rewrittenHost = await request("POST", "/api/unlock", {
+        port: proxyPort, headers: { Host: `localhost:${proxyPort}`, Origin: externalOrigin }, body: { password } });
+    assert.equal(rewrittenHost.status, 403);
+
+    const unlocked = await request("POST", "/api/unlock", { port: proxyPort, headers, body: { password } });
+    assert.equal(unlocked.status, 200);
+    const setCookie = unlocked.headers["set-cookie"]?.[0] ?? "";
+    assert.match(setCookie, /; Secure(?:;|$)/);
+    assert.match(setCookie, /HttpOnly; SameSite=Strict/);
+    const sessionHeaders = { ...headers, Cookie: cookieFrom(unlocked) };
+
+    const changed = await request("POST", "/api/accounts/rename", {
+        port: proxyPort, headers: sessionHeaders,
+        body: { revision: unlocked.json.accounts.revision, index: 0, label: "Renamed" } });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.json.accounts.accounts[0].label, "Renamed");
+
+    const locked = await request("POST", "/api/lock", { port: proxyPort, headers: sessionHeaders, body: {} });
+    assert.equal(locked.json.state, "locked");
+    assert.match(locked.headers["set-cookie"]?.[0] ?? "", /Max-Age=0; Secure/);
+    assert.equal((await request("POST", "/api/accounts", {
+        port: proxyPort, headers: sessionHeaders, body: {} })).status, 401);
 });

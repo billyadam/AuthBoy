@@ -27,9 +27,24 @@ Open <http://localhost:8787>. `.env`:
 |---|---|
 | `SRM_PATH` | The `.srm` file (gpSP's 128 KB file, or a 32 KB `.sav`). Absolute, `~/...`, or relative to `web/`. |
 | `PORT` | Port on `localhost` (default 8787). |
+| `EXTERNAL_ORIGIN` | Optional external browser origin for a reverse proxy, including scheme and port. |
 | `LOCK_MINUTES` | Forget the key after this many minutes without activity in the page (default 5). |
 
 The file must already contain an AuthBoy save: do the first-time setup (password) on the console.
+
+### Tailscale Serve
+
+For an app listening on port 4001 behind Tailscale Serve's HTTPS port 4441, set:
+
+```dotenv
+PORT=4001
+EXTERNAL_ORIGIN=https://your-server.your-tailnet.ts.net:4441
+```
+
+Use the exact hostname from your browser's URL, then restart the app with `npm start`.
+Keep Tailscale Serve forwarding to `http://127.0.0.1:4001`. The external origin has no path,
+query or fragment. The proxy must preserve the browser's `Host` and `Origin` headers.
+Local access remains available. HTTPS sessions use a `Secure` cookie.
 
 ## Syncing with the handheld
 
@@ -63,8 +78,8 @@ select the account again, so its action can't apply to a different account.
 
 ## Security
 
-- The server listens on `127.0.0.1` only, refuses other host names (DNS rebinding) and
-  cross-site requests, and keeps the unlocked session in an `HttpOnly`, `SameSite=Strict`
+- The server listens on `127.0.0.1` only, accepts local host names and the explicitly configured
+  external origin, refuses cross-site requests, and keeps the unlocked session in an `HttpOnly`, `SameSite=Strict`
   cookie. Nothing is loaded from other sites.
 - While unlocked, the key and the accounts are in the server's memory; locking (the Lock button,
   or `LOCK_MINUTES` of inactivity) forgets them. JavaScript can't guarantee that memory is wiped,

@@ -1,7 +1,7 @@
 // Routes and request checks. Kept apart from main.ts so tests can start it on any port.
 //
 // Protections for a server on localhost:
-//   - Host must be localhost / 127.0.0.1 with our port (blocks DNS rebinding).
+//   - Host must be local or match the configured external origin (blocks DNS rebinding).
 //   - Requests that change something must be same-origin JSON POSTs (Origin checked).
 //   - The unlocked session is an HttpOnly, SameSite=Strict cookie.
 //   - A strict Content-Security-Policy; nothing is loaded from other sites.
@@ -38,6 +38,27 @@ export interface AppOptions
 {
     port: number;
     publicDir: string;
+    externalOrigin?: string;
+}
+
+export function normalizeExternalOrigin(value: string): string
+{
+    try
+    {
+        const url = new URL(value);
+
+        if((url.protocol === "http:" || url.protocol === "https:") &&
+           ! url.username && ! url.password && url.pathname === "/" && ! url.search && ! url.hash)
+        {
+            return url.origin;
+        }
+    }
+    catch
+    {
+        // Report the same configuration error for malformed URLs and unsupported values.
+    }
+
+    throw new Error("EXTERNAL_ORIGIN must be an http:// or https:// origin with no credentials, path, query or fragment.");
 }
 
 function send(response: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void
@@ -115,8 +136,16 @@ async function readJson(request: http.IncomingMessage): Promise<Record<string, u
 
 export function createApp(store: SaveStore, options: AppOptions): http.Server
 {
+    const externalOrigin = options.externalOrigin === undefined ? undefined : normalizeExternalOrigin(options.externalOrigin);
     const allowedHosts = new Set([`localhost:${options.port}`, `127.0.0.1:${options.port}`]);
     const allowedOrigins = new Set([...allowedHosts].map((host) => `http://${host}`));
+
+    if(externalOrigin)
+    {
+        allowedHosts.add(new URL(externalOrigin).host);
+        allowedOrigins.add(externalOrigin);
+    }
+
     const compiled = new Map<string, string>();
 
     async function serveStatic(response: http.ServerResponse, route: { file: string; type: string }): Promise<void>
@@ -155,18 +184,19 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
 
         const origin = request.headers.origin;
 
-        if(! origin || ! allowedOrigins.has(origin))
+        if(! origin || ! allowedOrigins.has(origin) || new URL(origin).host !== request.headers.host)
         {
             throw new StoreError(403, "bad_origin", "Cross-site request refused.");
         }
 
         const body = await readJson(request);
+        const secureCookie = origin.startsWith("https:") ? "; Secure" : "";
 
         if(route === "/api/unlock")
         {
             const token = await store.unlock(typeof body.password === "string" ? body.password : "");
             send(response, 200, { ...status(), accounts: store.view() }, {
-                "Set-Cookie": `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`,
+                "Set-Cookie": `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/${secureCookie}`,
             });
             return;
         }
@@ -174,7 +204,7 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
         if(route === "/api/lock")
         {
             store.lock();
-            send(response, 200, status(), { "Set-Cookie": `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
+            send(response, 200, status(), { "Set-Cookie": `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secureCookie}` });
             return;
         }
 
@@ -242,7 +272,8 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
         {
             if(! allowedHosts.has(request.headers.host ?? ""))
             {
-                throw new StoreError(421, "bad_host", "Open this page at http://localhost:" + options.port);
+                throw new StoreError(421, "bad_host", "Open this page at " +
+                    (externalOrigin ?? `http://localhost:${options.port}`));
             }
 
             const route = new URL(request.url ?? "/", "http://localhost").pathname;
