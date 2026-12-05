@@ -8,6 +8,9 @@ The save format has its own version number (currently 4) and changes independent
 
 ## Unreleased
 
+- Web interface: all five console themes, including local console fonts, themed unlock and
+  account dialogs, countdowns, QR colors, keyboard focus and narrow-screen layouts. A theme
+  selector saves the choice for both the web interface and the handheld.
 - Web interface: optional `EXTERNAL_ORIGIN` for Tailscale Serve and other reverse proxies,
   with exact host/origin checks and Secure cookies for HTTPS sessions.
 - Web interface (`web/`): a local Node.js server that opens the handheld's `.srm` (path in

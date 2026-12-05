@@ -288,3 +288,60 @@ test("32 KB .sav files work too", async () =>
     await store.add(store.revision, "B", "JBSWY3DPEHPK3PXP");
     assert.equal((await fs.stat(file)).size, format.sramSize);
 });
+
+test("all themes persist in the console format while preserving accounts, settings and file padding", async () =>
+{
+    const original = await writeGpspFile();
+    const store = await unlocked();
+    const before = encrypted(format.loadSave(original)).info;
+    const accounts = store.view().accounts;
+
+    for(const [index, theme] of format.themeNames.entries())
+    {
+        await store.setTheme(store.revision, theme);
+        const written = await fs.readFile(file);
+        assert.deepEqual(written.subarray(format.sramSize), original.subarray(format.sramSize));
+        const loaded = encrypted(format.loadSave(written));
+        assert.equal(loaded.info.theme, index);
+        assert.deepEqual(loaded.info.clock, before.clock);
+        assert.deepEqual(loaded.info.kdf, before.kdf);
+        assert.deepEqual(loaded.info.salt, before.salt);
+        assert.equal(loaded.info.customOrder, before.customOrder);
+        assert.equal(loaded.info.reverseOrder, before.reverseOrder);
+        const fresh = new SaveStore(file, 60 * 1000);
+        await fresh.refresh();
+        assert.equal(fresh.state, "locked");
+        assert.equal(fresh.theme, theme);
+        await fresh.unlock(password);
+        assert.equal(fresh.view().theme, theme);
+        assert.deepEqual(fresh.view().accounts.map(({ index, label }) => ({ index, label })),
+            accounts.map(({ index, label }) => ({ index, label })));
+        const secret = await fresh.reveal(fresh.revision, 0, password);
+        assert.equal(secret.secret, "AEBAGBAFAYDQQCIK");
+        fresh.lock();
+    }
+});
+
+test("invalid, locked and stale theme changes never overwrite the save", async () =>
+{
+    await writeGpspFile();
+    const store = await unlocked();
+    const original = await fs.readFile(file);
+
+    for(const theme of [null, 1, {}, "__proto__", "Future Theme", "phosphor"])
+    {
+        await assert.rejects(store.setTheme(store.revision, theme), expectError("bad_theme"));
+        assert.deepEqual(await fs.readFile(file), original);
+    }
+
+    const revision = store.revision;
+    const other = await unlocked();
+    await other.setTheme(other.revision, "Pocket LCD");
+    const synced = await fs.readFile(file);
+    await assert.rejects(store.setTheme(revision, "Phosphor"), expectError("stale"));
+    assert.deepEqual(await fs.readFile(file), synced);
+    assert.equal(store.theme, "Pocket LCD");
+    store.lock();
+    await assert.rejects(store.setTheme(store.revision, "Net Link"), expectError("locked"));
+    assert.deepEqual(await fs.readFile(file), synced);
+});

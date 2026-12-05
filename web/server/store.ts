@@ -590,6 +590,21 @@ export class SaveStore
         });
     }
 
+    async setTheme(revision: string, theme: unknown): Promise<void>
+    {
+        const index = typeof theme === "string" ? format.themeNames.indexOf(theme) : -1;
+
+        if(index < 0)
+        {
+            throw new StoreError(400, "bad_theme", "Unknown theme.");
+        }
+
+        await this.change(revision, (_, info) =>
+        {
+            info.theme = index;
+        });
+    }
+
     private checkRevision(revision: string): void
     {
         if(revision !== this.revision)
