@@ -8,6 +8,9 @@ The save format has its own version number (currently 4) and changes independent
 
 ## Unreleased
 
+- Web interface (`web/`): a local Node.js server that opens the handheld's `.srm` (path in
+  `web/.env`), shows the codes and adds, renames, changes, moves and deletes accounts, saving in
+  the console's format. See `web/README.md`.
 - Reject unencrypted saves without loading or overwriting them, with a startup message.
   Both SRAM slots are checked; encrypted version 3 / 4 saves remain supported. Saving before
   password setup is disabled.

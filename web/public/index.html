@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>AuthBoy</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.js"></script>
+</head>
+<body>
+    <header class="header">
+        <div class="header-title">
+            <img src="/favicon.svg" alt="" class="header-logo">
+            <h1>AuthBoy</h1>
+        </div>
+        <div class="header-clock">
+            <span id="clock-time">--:--:--</span>
+            <span id="clock-date"></span>
+        </div>
+    </header>
+
+    <main>
+        <!-- Shown while loading, and for a missing / unusable file. -->
+        <section id="screen-message" class="screen card" hidden>
+            <h2 id="message-title">Loading...</h2>
+            <p id="message-text"></p>
+            <p class="file-line"><code id="message-file"></code></p>
+            <button type="button" id="message-retry" class="button" hidden>Check again</button>
+        </section>
+
+        <section id="screen-unlock" class="screen card unlock" hidden>
+            <img src="/favicon.svg" alt="" class="unlock-logo" id="unlock-logo">
+            <h2>Welcome back!</h2>
+            <p class="dim">Enter your password to unlock <code id="unlock-file"></code></p>
+            <form id="unlock-form" autocomplete="off">
+                <input id="unlock-password" type="password" class="input" maxlength="16"
+                       placeholder="Password" aria-label="Password" autocomplete="current-password" required>
+                <button type="submit" class="button primary" id="unlock-button">Unlock</button>
+            </form>
+            <p id="unlock-error" class="error" role="alert"></p>
+        </section>
+
+        <section id="screen-list" class="screen" hidden>
+            <div class="time-row">
+                <span class="time-tag">TIME</span>
+                <div class="time-track"><div class="time-bar" id="time-bar"></div></div>
+                <span class="time-label" id="time-label">30 s</span>
+            </div>
+
+            <div class="toolbar">
+                <button type="button" class="button primary" id="add-button">+ Add account</button>
+                <label class="sort">
+                    Sort
+                    <select id="sort-select">
+                        <option value="az">A - Z</option>
+                        <option value="za">Z - A</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                </label>
+                <span class="toolbar-gap"></span>
+                <button type="button" class="button" id="lock-button">Lock</button>
+            </div>
+
+            <ol id="account-list" class="account-list"></ol>
+            <p id="empty-list" class="card empty" hidden>No accounts yet. Add one with <b>+ Add account</b>.</p>
+
+            <footer class="footer">
+                <span id="footer-count"></span>
+                <span id="footer-file"></span>
+                <span id="footer-status" role="status"></span>
+            </footer>
+        </section>
+    </main>
+
+    <template id="row-template">
+        <li class="row">
+            <span class="badge"></span>
+            <span class="row-name"></span>
+            <button type="button" class="row-code" title="Copy code"></button>
+            <span class="row-actions">
+                <button type="button" class="icon-button move-up" title="Move up" aria-label="Move up">&#9650;</button>
+                <button type="button" class="icon-button move-down" title="Move down" aria-label="Move down">&#9660;</button>
+                <button type="button" class="icon-button menu" title="Options" aria-label="Options">&#8943;</button>
+            </span>
+        </li>
+    </template>
+
+    <!-- Options for one account -->
+    <dialog id="menu-dialog" class="dialog">
+        <form method="dialog">
+            <h3 id="menu-title"></h3>
+            <div class="menu">
+                <button value="rename" class="menu-item">Rename</button>
+                <button value="change-key" class="menu-item">Change key</button>
+                <button value="show-secret" class="menu-item">Show secret</button>
+                <button value="delete" class="menu-item danger">Delete</button>
+                <button value="cancel" class="menu-item">Cancel</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Add / rename / change key / delete / show secret: one form, fields shown as needed -->
+    <dialog id="form-dialog" class="dialog">
+        <form id="edit-form" autocomplete="off">
+            <h3 id="form-title"></h3>
+            <p id="form-text" class="dim"></p>
+            <label id="field-label" class="field">
+                Name
+                <input id="input-label" class="input" maxlength="16" spellcheck="false">
+                <small>Up to 16 characters</small>
+            </label>
+            <label id="field-secret" class="field">
+                Secret key (Base32)
+                <input id="input-secret" class="input mono" maxlength="128" spellcheck="false" autocomplete="off">
+                <small>The setup key from the website, e.g. <code>JBSW Y3DP EHPK 3PXP</code>. Spaces are fine.</small>
+            </label>
+            <label id="field-password" class="field">
+                Password
+                <input id="input-password" type="password" class="input" maxlength="16" autocomplete="current-password">
+            </label>
+            <p id="form-error" class="error" role="alert"></p>
+            <div class="dialog-buttons">
+                <button type="button" class="button" id="form-cancel">Cancel</button>
+                <button type="submit" class="button primary" id="form-submit">OK</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="secret-dialog" class="dialog secret">
+        <form method="dialog">
+            <h3 id="secret-title"></h3>
+            <div id="secret-qr" class="qr"></div>
+            <p class="dim">Scan with a phone app to copy this account to it.</p>
+            <p class="secret-key mono" id="secret-key"></p>
+            <div class="dialog-buttons">
+                <button value="close" class="button primary">Done</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>

@@ -79,6 +79,18 @@ any accounts you need with a compatible older build, then remove the old save fr
 or cartridge. Encrypted version 3 and 4 saves remain supported when neither slot contains a
 recognized unencrypted save.
 
+## Web interface
+
+`web/` has a local web interface for the same save file: it opens the `.srm` set in `web/.env`,
+shows the codes and edits the accounts, writing the file in the console's format. Needs Node.js
+24.7+, nothing to install:
+
+```sh
+cd web && cp .env.example .env && npm start     # then open http://localhost:8787
+```
+
+See [web/README.md](web/README.md), including how to sync the file with a handheld safely.
+
 ## Tests
 
 The TOTP and encryption code is portable C++ and is tested on the host PC against official
