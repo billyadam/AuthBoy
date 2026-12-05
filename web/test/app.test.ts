@@ -187,7 +187,7 @@ test("unlock, session cookie, change, lock", async () =>
     assert.equal(stale.status, 409);
 
     const reveal = await request("POST", "/api/accounts/reveal", {
-        body: { index: added.json.added, password }, headers: { Cookie: cookie } });
+        body: { revision: added.json.accounts.revision, index: added.json.added, password }, headers: { Cookie: cookie } });
     assert.equal(reveal.json.secret, "JBSWY3DPEHPK3PXP");
 
     const locked = await request("POST", "/api/lock", { body: {}, headers: { Cookie: cookie } });
@@ -202,4 +202,44 @@ test("oversized and malformed bodies are refused", async () =>
 
     const array = await request("POST", "/api/unlock", { body: [1, 2] });
     assert.equal(array.status, 400);
+});
+
+test("reveal requires a current revision and stale account actions don't touch the replacement account", async () =>
+{
+    const file = path.join(dir, "AuthBoy.srm");
+    const { sram } = await makeSave([account("Alpha", 1), account("Beta", 2), account("Gamma", 3)]);
+    await fs.writeFile(file, Buffer.concat([sram, Buffer.alloc(96 * 1024, 0xFF)]));
+    const unlocked = await request("POST", "/api/unlock", { body: { password } });
+    const cookie = cookieFrom(unlocked);
+    const revision = unlocked.json.accounts.revision;
+    const headers = { Cookie: cookie };
+
+    // A second tab removes Alpha; Beta's old index now addresses Gamma.
+    const removed = await request("POST", "/api/accounts/delete", { body: { revision, index: 0 }, headers });
+    assert.equal(removed.status, 200);
+    const saved = await fs.readFile(file);
+
+    for(const [route, fields] of [
+        ["rename", { label: "Wrong account" }],
+        ["change-key", { secret: "JBSWY3DPEHPK3PXP" }],
+        ["delete", {}],
+        ["reveal", { password }],
+    ] as const)
+    {
+        const reply = await request("POST", `/api/accounts/${route}`, {
+            body: { revision, index: 1, ...fields }, headers });
+        assert.equal(reply.status, 409, route);
+        assert.equal(reply.json.error, "stale", route);
+        assert.equal(reply.json.secret, undefined);
+    }
+
+    const missing = await request("POST", "/api/accounts/reveal", { body: { index: 0, password }, headers });
+    assert.equal(missing.status, 409);
+    assert.equal(missing.json.error, "stale");
+
+    const current = await request("POST", "/api/accounts/reveal", {
+        body: { revision: removed.json.accounts.revision, index: 0, password }, headers });
+    assert.equal(current.status, 200);
+    assert.equal(current.json.label, "Beta");
+    assert.deepEqual(await fs.readFile(file), saved);
 });

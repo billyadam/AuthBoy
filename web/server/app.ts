@@ -226,7 +226,7 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
             break;
 
         case "/api/accounts/reveal":
-            send(response, 200, await store.reveal(body.index, body.password));
+            send(response, 200, await store.reveal(revision, body.index, body.password));
             return;
 
         default:

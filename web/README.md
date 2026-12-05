@@ -48,6 +48,8 @@ there's no merging.
 The server notices when the file changes on disk (e.g. a sync brought in the handheld's version)
 and shows the new accounts. It refuses to save over a file that changed since it last read it,
 so a page left open can't overwrite a newer synced file.
+If the accounts change while an account dialog is open, the dialog closes and asks you to
+select the account again, so its action can't apply to a different account.
 
 ## What happens to the file
 

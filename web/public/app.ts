@@ -15,6 +15,11 @@ interface AccountView
     code: string;
 }
 
+interface AccountTarget extends AccountView
+{
+    revision: string;
+}
+
 interface AccountsView
 {
     revision: string;
@@ -142,6 +147,7 @@ let view: AccountsView | null = null;
 let serverOffset = 0;               // server time - local time, seconds
 let lastPeriod = -1;
 let lastActivityPing = 0;
+const accountsChangedMessage = "Accounts changed. Please select the account again.";
 
 function serverNow(): number
 {
@@ -252,7 +258,10 @@ function applyView(next: AccountsView): void
 
     if(previousRevision && previousRevision !== next.revision)
     {
-        setFooterStatus("Updated from the file");
+        const hadDialog = [ui.menuDialog, ui.formDialog, ui.secretDialog].some((dialog) => dialog.open);
+        closeDialogs();
+        setFooterStatus(hadDialog || ui.footerStatus.textContent === accountsChangedMessage
+            ? accountsChangedMessage : "Updated from the file");
     }
 
     renderList();
@@ -267,6 +276,7 @@ function renderList(): void
     }
 
     const custom = view.sort === "custom";
+    const revision = view.revision;
     const rows = view.accounts.map((account, position) =>
     {
         const row = ui.rowTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
@@ -284,10 +294,10 @@ function renderList(): void
         up.hidden = down.hidden = ! custom;
         up.disabled = position === 0;
         down.disabled = position === view!.accounts.length - 1;
-        up.addEventListener("click", () => moveAccount(account.index, -1));
-        down.addEventListener("click", () => moveAccount(account.index, 1));
+        up.addEventListener("click", () => moveAccount(account.index, -1, revision));
+        down.addEventListener("click", () => moveAccount(account.index, 1, revision));
 
-        (row.querySelector(".menu") as HTMLButtonElement).addEventListener("click", () => openMenu(account));
+        (row.querySelector(".menu") as HTMLButtonElement).addEventListener("click", () => openMenu({ ...account, revision }));
         return row;
     });
 
@@ -392,7 +402,10 @@ function handleError(error: unknown, showIn?: HTMLElement): void
 
         if(error.code === "stale" || error.code === "file_changed")
         {
+            closeDialogs();
+            setFooterStatus(accountsChangedMessage);
             refreshAccounts(true);
+            return;
         }
 
         if(showIn)
@@ -494,10 +507,17 @@ ui.messageRetry.addEventListener("click", () => refreshStatus());
 
 // ---- Changes ----
 
-async function change(route: string, body: Record<string, unknown>, errorIn?: HTMLElement): Promise<boolean>
+async function change(route: string, body: Record<string, unknown>, revision: string, errorIn?: HTMLElement): Promise<boolean>
 {
     if(! view)
     {
+        return false;
+    }
+
+    if(view.revision !== revision)
+    {
+        closeDialogs();
+        setFooterStatus(accountsChangedMessage);
         return false;
     }
 
@@ -505,7 +525,7 @@ async function change(route: string, body: Record<string, unknown>, errorIn?: HT
 
     try
     {
-        const result = await call<StatusResponse>(route, { ...body, revision: view.revision });
+        const result = await call<StatusResponse>(route, { ...body, revision });
         applyStatus(result);
         setFooterStatus("Saved to file");
         return true;
@@ -518,17 +538,28 @@ async function change(route: string, body: Record<string, unknown>, errorIn?: HT
     }
 }
 
-ui.sortSelect.addEventListener("change", () => change("/api/settings/sort", { sort: ui.sortSelect.value }));
-
-function moveAccount(index: number, direction: number): void
+ui.sortSelect.addEventListener("change", () =>
 {
-    change("/api/accounts/move", { index, direction });
+    if(view)
+    {
+        change("/api/settings/sort", { sort: ui.sortSelect.value }, view.revision);
+    }
+});
+
+function moveAccount(index: number, direction: number, revision: string): void
+{
+    change("/api/accounts/move", { index, direction }, revision);
 }
 
 // ---- Dialogs ----
 
 function closeDialogs(): void
 {
+    // close events are queued: discard their targets before closing so an old menu event
+    // can't open another form after a refresh or lock.
+    menuAccount = null;
+    activeForm = null;
+
     for(const dialog of [ui.menuDialog, ui.formDialog, ui.secretDialog])
     {
         if(dialog.open)
@@ -550,6 +581,7 @@ function clearSecret(): void
 
 interface FormSpec
 {
+    revision: string;
     title: string;
     text?: string;
     label?: string;             // shows the name field with this value
@@ -557,13 +589,19 @@ interface FormSpec
     password?: boolean;         // shows the password field
     submit: string;
     danger?: boolean;
-    run: () => Promise<boolean>;
+    run: (revision: string) => Promise<boolean>;
 }
 
 let activeForm: FormSpec | null = null;
 
 function openForm(spec: FormSpec): void
 {
+    if(view?.revision !== spec.revision)
+    {
+        setFooterStatus(accountsChangedMessage);
+        return;
+    }
+
     activeForm = spec;
     ui.formTitle.textContent = spec.title;
     ui.formText.textContent = spec.text ?? "";
@@ -589,7 +627,9 @@ ui.editForm.addEventListener("submit", async (event) =>
 {
     event.preventDefault();
 
-    if(! activeForm)
+    const form = activeForm;
+
+    if(! form || ! ui.formDialog.open)
     {
         return;
     }
@@ -599,7 +639,7 @@ ui.editForm.addEventListener("submit", async (event) =>
 
     try
     {
-        if(await activeForm.run())
+        if(await form.run(form.revision) && activeForm === form)
         {
             activeForm = null;
             ui.formDialog.close();
@@ -614,23 +654,41 @@ ui.editForm.addEventListener("submit", async (event) =>
 ui.formCancel.addEventListener("click", () => ui.formDialog.close());
 ui.formDialog.addEventListener("close", () =>
 {
+    if(ui.formDialog.open)
+    {
+        return;
+    }
+
     activeForm = null;
     ui.inputPassword.value = "";
     ui.inputSecret.value = "";
 });
 
-ui.addButton.addEventListener("click", () => openForm({
-    title: "Add account",
-    label: "",
-    secret: true,
-    submit: "Add",
-    run: () => change("/api/accounts/add", { label: ui.inputLabel.value, secret: ui.inputSecret.value }, ui.formError),
-}));
-
-let menuAccount: AccountView | null = null;
-
-function openMenu(account: AccountView): void
+ui.addButton.addEventListener("click", () =>
 {
+    if(view)
+    {
+        openForm({
+            revision: view.revision,
+            title: "Add account",
+            label: "",
+            secret: true,
+            submit: "Add",
+            run: (revision) => change("/api/accounts/add", { label: ui.inputLabel.value, secret: ui.inputSecret.value }, revision, ui.formError),
+        });
+    }
+});
+
+let menuAccount: AccountTarget | null = null;
+
+function openMenu(account: AccountTarget): void
+{
+    if(view?.revision !== account.revision)
+    {
+        setFooterStatus(accountsChangedMessage);
+        return;
+    }
+
     menuAccount = account;
     ui.menuTitle.textContent = account.label;
     ui.menuDialog.showModal();
@@ -638,6 +696,11 @@ function openMenu(account: AccountView): void
 
 ui.menuDialog.addEventListener("close", () =>
 {
+    if(ui.menuDialog.open)
+    {
+        return;
+    }
+
     const account = menuAccount;
     const action = ui.menuDialog.returnValue;
     ui.menuDialog.returnValue = "";
@@ -653,25 +716,28 @@ ui.menuDialog.addEventListener("close", () =>
 
     case "rename":
         openForm({
+            revision: account.revision,
             title: "Rename",
             label: account.label,
             submit: "Rename",
-            run: () => change("/api/accounts/rename", { index: account.index, label: ui.inputLabel.value }, ui.formError),
+            run: (revision) => change("/api/accounts/rename", { index: account.index, label: ui.inputLabel.value }, revision, ui.formError),
         });
         break;
 
     case "change-key":
         openForm({
+            revision: account.revision,
             title: `New secret key for ${account.label}`,
             text: "The old key is replaced and can't be shown again.",
             secret: true,
             submit: "Change key",
-            run: () => change("/api/accounts/change-key", { index: account.index, secret: ui.inputSecret.value }, ui.formError),
+            run: (revision) => change("/api/accounts/change-key", { index: account.index, secret: ui.inputSecret.value }, revision, ui.formError),
         });
         break;
 
     case "show-secret":
         openForm({
+            revision: account.revision,
             title: `Show secret: ${account.label}`,
             text: "Enter your password to show this account's key and QR Code.",
             password: true,
@@ -682,11 +748,12 @@ ui.menuDialog.addEventListener("close", () =>
 
     case "delete":
         openForm({
+            revision: account.revision,
             title: `Delete ${account.label}?`,
             text: "Its key is removed from the save. Make sure you can still sign in to this account another way.",
             submit: "Delete",
             danger: true,
-            run: () => change("/api/accounts/delete", { index: account.index }, ui.formError),
+            run: (revision) => change("/api/accounts/delete", { index: account.index }, revision, ui.formError),
         });
         break;
 
@@ -695,14 +762,23 @@ ui.menuDialog.addEventListener("close", () =>
     }
 });
 
-async function revealSecret(account: AccountView): Promise<boolean>
+async function revealSecret(account: AccountTarget): Promise<boolean>
 {
+    const form = activeForm;
+
     try
     {
         const result = await call<{ label: string; secret: string; uri: string }>("/api/accounts/reveal", {
+            revision: account.revision,
             index: account.index,
             password: ui.inputPassword.value,
         });
+
+        // Ignore a response that arrived after the dialog was cancelled, invalidated or locked.
+        if(! form || activeForm !== form || ! ui.formDialog.open || view?.revision !== account.revision)
+        {
+            return false;
+        }
 
         ui.secretTitle.textContent = result.label;
         ui.secretKey.textContent = result.secret.replace(/(.{4})(?=.)/g, "$1 ");

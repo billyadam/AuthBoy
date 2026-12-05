@@ -445,10 +445,7 @@ export class SaveStore
         await this.refresh();
         const { key, accounts, info } = this.requireUnlocked();
 
-        if(revision !== this.revision)
-        {
-            throw new StoreError(409, "stale", "The accounts changed (another tab, or a synced file). Reloaded: try again.");
-        }
+        this.checkRevision(revision);
 
         const nextAccounts = accounts.map((item) => ({ label: item.label, secret: Buffer.from(item.secret) }));
         const nextInfo = { ...info };
@@ -593,11 +590,25 @@ export class SaveStore
         });
     }
 
-    // Show secret: the password again, then the otpauth:// link and the Base32 key.
-    async reveal(index: unknown, password: unknown): Promise<{ label: string; secret: string; uri: string }>
+    private checkRevision(revision: string): void
     {
+        if(revision !== this.revision)
+        {
+            throw new StoreError(409, "stale", "The accounts changed (another tab, or a synced file). Reloaded: try again.");
+        }
+    }
+
+    // Show secret: the password again, then the otpauth:// link and the Base32 key.
+    async reveal(revision: string, index: unknown, password: unknown): Promise<{ label: string; secret: string; uri: string }>
+    {
+        await this.refresh();
+        this.requireUnlocked();
+        this.checkRevision(revision);
         await this.checkPassword(typeof password === "string" ? password : "");
+        // Password derivation yields: a tab or sync may have changed the account at this index.
+        await this.refresh();
         const { accounts } = this.requireUnlocked();
+        this.checkRevision(revision);
         const item = accounts[SaveStore.checkIndex(accounts, index)];
         const secret = base32Encode(item.secret);
         const label = item.label.replace(/[^A-Za-z0-9\-._~@]/g,

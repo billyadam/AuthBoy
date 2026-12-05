@@ -149,7 +149,7 @@ test("rename, change key, sort, move, delete", async () =>
 
     const before = store.view().accounts.find((item) => item.label === "a")!;
     await store.changeSecret(store.revision, before.index, "JBSWY3DPEHPK3PXP");
-    const reveal = await store.reveal(before.index, password);
+    const reveal = await store.reveal(store.revision, before.index, password);
     assert.equal(reveal.secret, "JBSWY3DPEHPK3PXP");
     assert.equal(reveal.uri, "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP");
 
@@ -173,12 +173,12 @@ test("input checks use the console's rules", async () =>
     await assert.rejects(store.add(store.revision, "café", "JBSWY3DPEHPK3PXP"), expectError("bad_label"));
     await assert.rejects(store.add(store.revision, "ok", "JBSWY3DP"), expectError("bad_secret"));
     await assert.rejects(store.rename(store.revision, 9, "ok"), expectError("bad_index"));
-    await assert.rejects(store.reveal(0, "WRONG123"), expectError("wrong_password"));
+    await assert.rejects(store.reveal(store.revision, 0, "WRONG123"), expectError("wrong_password"));
 
     // Show secret: the label is percent-encoded like the console's (otp_export.cpp).
     await store.rename(store.revision, 0, "My Bank #1");
     const index = store.view().accounts.find((item) => item.label === "My Bank #1")!.index;
-    assert.equal((await store.reveal(index, password)).uri.split("?")[0], "otpauth://totp/My%20Bank%20%231");
+    assert.equal((await store.reveal(store.revision, index, password)).uri.split("?")[0], "otpauth://totp/My%20Bank%20%231");
 });
 
 test("a synced file is picked up; a stale change is refused, not written over it", async () =>
@@ -217,6 +217,53 @@ test("a file replaced with another password's save locks", async () =>
     await fs.writeFile(file, Buffer.concat([sram, Buffer.alloc(gpspSize - format.sramSize, 0xFF)]));
     await store.refresh();
     assert.equal(store.state, "locked");
+});
+
+test("a refreshed save can't retarget an old account edit, delete or reveal", async () =>
+{
+    await writeGpspFile([account("Alpha", 1), account("Beta", 2), account("Gamma", 3)]);
+    const store = await unlocked();
+    const target = store.view().accounts.find((item) => item.label === "Beta")!;
+    const revision = store.revision;
+
+    // Another tab deletes Alpha, shifting Gamma into the index captured for Beta's dialog.
+    const other = await unlocked();
+    await other.remove(other.revision, 0);
+    const saved = await fs.readFile(file);
+    await store.refresh();
+    assert.equal(store.view().accounts.find((item) => item.index === target.index)!.label, "Gamma");
+
+    await assert.rejects(store.rename(revision, target.index, "Wrong account"), expectError("stale"));
+    await assert.rejects(store.changeSecret(revision, target.index, "JBSWY3DPEHPK3PXP"), expectError("stale"));
+    await assert.rejects(store.remove(revision, target.index), expectError("stale"));
+    await assert.rejects(store.reveal(revision, target.index, password), expectError("stale"));
+    assert.deepEqual(await fs.readFile(file), saved);
+    assert.deepEqual(store.view().accounts.map((item) => item.label), ["Beta", "Gamma"]);
+});
+
+test("reveal detects a sync that arrives during password verification", async (t) =>
+{
+    await writeGpspFile([account("Alpha", 1), account("Beta", 2), account("Gamma", 3)]);
+    const store = await unlocked();
+    const revision = store.revision;
+    const other = await unlocked();
+    const refresh = store.refresh.bind(store);
+    let reads = 0;
+
+    // Place the sync at the read after the asynchronous password check, without timing a KDF.
+    t.mock.method(store, "refresh", async () =>
+    {
+        if(++reads === 2)
+        {
+            await other.remove(other.revision, 0);
+        }
+
+        await refresh();
+    });
+
+    await assert.rejects(store.reveal(revision, 1, password), expectError("stale"));
+    assert.equal(reads, 2);
+    assert.equal((await store.reveal(store.revision, 0, password)).label, "Beta");
 });
 
 test("auto-lock after the idle time", async () =>
