@@ -19,6 +19,11 @@ tests/*.o
 *.state
 *.state[0-9]*
 *.sgm
+*.srm.bak
+*.sav.bak
+
+# Web interface settings (the path of your .srm)
+web/.env
 
 # Editor / OS clutter
 .vscode/
