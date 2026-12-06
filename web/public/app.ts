@@ -96,8 +96,11 @@ const screens = {
 };
 
 const ui = {
+    favicon: element<HTMLLinkElement>("favicon"),
     clockTime: element("clock-time"),
     clockDate: element("clock-date"),
+    themeName: element("theme-name"),
+    themeSelect: element<HTMLSelectElement>("theme-select"),
     messageTitle: element("message-title"),
     messageText: element("message-text"),
     messageFile: element("message-file"),
@@ -110,6 +113,7 @@ const ui = {
     unlockLogo: element("unlock-logo"),
     timeBar: element("time-bar"),
     timeLabel: element("time-label"),
+    timeAscii: element("time-ascii"),
     addButton: element<HTMLButtonElement>("add-button"),
     sortSelect: element<HTMLSelectElement>("sort-select"),
     lockButton: element<HTMLButtonElement>("lock-button"),
@@ -148,6 +152,30 @@ let serverOffset = 0;               // server time - local time, seconds
 let lastPeriod = -1;
 let lastActivityPing = 0;
 const accountsChangedMessage = "Accounts changed. Please select the account again.";
+
+// Match the console's names, but use stable CSS identifiers rather than save-file indices.
+const themeIds = new Map([
+    ["Field Guide", "field-guide"],
+    ["Classic Original", "classic"],
+    ["Net Link", "net-link"],
+    ["Pocket LCD", "pocket-lcd"],
+    ["Phosphor", "phosphor"],
+]);
+
+function applyTheme(name: string | null): void
+{
+    const theme = name && themeIds.has(name) ? name : "Field Guide";
+    document.documentElement.dataset.theme = themeIds.get(theme)!;
+    ui.themeName.textContent = theme;
+    ui.themeSelect.value = theme;
+    const id = themeIds.get(theme)!;
+    const icon = id === "field-guide" ? "/favicon.svg" : `/favicon-${id}.svg`;
+
+    if(ui.favicon.getAttribute("href") !== icon)
+    {
+        ui.favicon.setAttribute("href", icon);
+    }
+}
 
 function serverNow(): number
 {
@@ -188,6 +216,8 @@ function setFooterStatus(text: string): void
 function applyStatus(next: StatusResponse): void
 {
     status = next;
+    document.documentElement.dataset.state = next.state;
+    applyTheme(next.accounts?.theme ?? next.theme);
     ui.messageFile.textContent = next.file;
     ui.unlockFile.textContent = next.file;
     ui.messageRetry.hidden = true;
@@ -252,6 +282,7 @@ function applyView(next: AccountsView): void
     serverOffset = next.now - Date.now() / 1000;
     lastPeriod = Math.floor(next.now / next.period);
     ui.sortSelect.value = next.sort;
+    applyTheme(next.theme);
     ui.addButton.disabled = next.count >= next.max;
     ui.footerCount.textContent = `${next.count} / ${next.max} accounts`;
     ui.footerFile.textContent = `${status?.file ?? ""} · theme ${next.theme}`;
@@ -264,8 +295,32 @@ function applyView(next: AccountsView): void
             ? accountsChangedMessage : "Updated from the file");
     }
 
-    renderList();
+    if(previousRevision === next.revision)
+    {
+        // Codes refresh in place so keyboard focus doesn't disappear every ten seconds.
+        next.accounts.forEach((account, position) =>
+        {
+            const row = ui.list.children[position];
+
+            if(row)
+            {
+                setAccountCode(row.querySelector(".row-code") as HTMLButtonElement, account);
+            }
+        });
+    }
+    else
+    {
+        renderList();
+    }
+
     tick();
+}
+
+function setAccountCode(button: HTMLButtonElement, account: AccountView): void
+{
+    button.textContent = `${account.code.slice(0, 3)} ${account.code.slice(3)}`;
+    button.dataset.code = account.code;
+    button.setAttribute("aria-label", `Copy code for ${account.label}: ${button.textContent}`);
 }
 
 function renderList(): void
@@ -282,22 +337,27 @@ function renderList(): void
         const row = ui.rowTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
         const badge = row.querySelector(".badge") as HTMLElement;
         badge.textContent = account.label.trim().charAt(0).toUpperCase() || "?";
-        badge.style.background = badgeColor(account.label);
+        row.style.setProperty("--badge-color", badgeColor(account.label));
+        badge.setAttribute("aria-hidden", "true");
         (row.querySelector(".row-name") as HTMLElement).textContent = account.label;
 
         const code = row.querySelector(".row-code") as HTMLButtonElement;
-        code.textContent = `${account.code.slice(0, 3)} ${account.code.slice(3)}`;
-        code.addEventListener("click", () => copyCode(code, account.code));
+        setAccountCode(code, account);
+        code.addEventListener("click", () => copyCode(code, code.dataset.code!));
 
         const up = row.querySelector(".move-up") as HTMLButtonElement;
         const down = row.querySelector(".move-down") as HTMLButtonElement;
         up.hidden = down.hidden = ! custom;
         up.disabled = position === 0;
         down.disabled = position === view!.accounts.length - 1;
+        up.setAttribute("aria-label", `Move ${account.label} up`);
+        down.setAttribute("aria-label", `Move ${account.label} down`);
         up.addEventListener("click", () => moveAccount(account.index, -1, revision));
         down.addEventListener("click", () => moveAccount(account.index, 1, revision));
 
-        (row.querySelector(".menu") as HTMLButtonElement).addEventListener("click", () => openMenu({ ...account, revision }));
+        const menu = row.querySelector(".menu") as HTMLButtonElement;
+        menu.setAttribute("aria-label", `Options for ${account.label}`);
+        menu.addEventListener("click", () => openMenu({ ...account, revision }));
         return row;
     });
 
@@ -341,6 +401,9 @@ function tick(): void
     const seconds = serverNow();
     const remaining = view.period - Math.floor(seconds) % view.period;
     ui.timeLabel.textContent = `${remaining} s`;
+    ui.timeLabel.classList.toggle("low", remaining <= 5);
+    const filled = Math.ceil(remaining * 15 / view.period);
+    ui.timeAscii.textContent = "#".repeat(filled) + "-".repeat(15 - filled);
     ui.timeBar.style.width = `${(remaining / view.period) * 100}%`;
     ui.timeBar.classList.toggle("warn", remaining <= 10 && remaining > 5);
     ui.timeBar.classList.toggle("low", remaining <= 5);
@@ -526,6 +589,14 @@ async function change(route: string, body: Record<string, unknown>, revision: st
     try
     {
         const result = await call<StatusResponse>(route, { ...body, revision });
+
+        // A response from before a lock or a synced update must not reopen the list
+        // or replace the more recent save's theme.
+        if(! view || view.revision !== revision)
+        {
+            return false;
+        }
+
         applyStatus(result);
         setFooterStatus("Saved to file");
         return true;
@@ -543,6 +614,29 @@ ui.sortSelect.addEventListener("change", () =>
     if(view)
     {
         change("/api/settings/sort", { sort: ui.sortSelect.value }, view.revision);
+    }
+});
+
+ui.themeSelect.addEventListener("change", async () =>
+{
+    if(! view || ui.themeSelect.disabled)
+    {
+        return;
+    }
+
+    const revision = view.revision;
+    const theme = ui.themeSelect.value;
+    ui.themeSelect.disabled = true;
+
+    try
+    {
+        // Apply only after the save succeeds; failures keep the actual saved appearance.
+        await change("/api/settings/theme", { theme }, revision);
+    }
+    finally
+    {
+        ui.themeSelect.disabled = false;
+        applyTheme(view?.theme ?? status?.theme ?? null);
     }
 });
 
@@ -817,7 +911,7 @@ function qrSvg(text: string): SVGSVGElement | Text
     const background = document.createElementNS(ns, "rect");
     background.setAttribute("width", String(side));
     background.setAttribute("height", String(side));
-    background.setAttribute("fill", "#ffffff");
+    background.setAttribute("class", "qr-background");
 
     let d = "";
 
@@ -834,7 +928,7 @@ function qrSvg(text: string): SVGSVGElement | Text
 
     const path = document.createElementNS(ns, "path");
     path.setAttribute("d", d);
-    path.setAttribute("fill", "#000000");
+    path.setAttribute("class", "qr-modules");
     svg.append(background, path);
     return svg;
 }
@@ -855,7 +949,7 @@ setInterval(() =>
     {
         refreshAccounts(true);
     }
-    else if(status?.state !== "locked" || ! document.hasFocus())
+    else
     {
         refreshStatus();
     }

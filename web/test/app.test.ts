@@ -112,7 +112,7 @@ test("serves the page with security headers; TypeScript is served as JavaScript"
 {
     const page = await request("GET", "/");
     assert.equal(page.status, 200);
-    assert.match(page.headers["content-security-policy"] ?? "", /script-src 'self'/);
+    assert.match(String(page.headers["content-security-policy"] ?? ""), /script-src 'self'/);
     assert.equal(page.headers["x-content-type-options"], "nosniff");
     assert.match(page.body, /<title>AuthBoy<\/title>/);
 
@@ -321,4 +321,49 @@ test("Tailscale proxy supports unlock, authenticated changes and lock with exact
     assert.match(locked.headers["set-cookie"]?.[0] ?? "", /Max-Age=0; Secure/);
     assert.equal((await request("POST", "/api/accounts", {
         port: proxyPort, headers: sessionHeaders, body: {} })).status, 401);
+});
+
+test("console fonts are served as intact local OpenType files", async () =>
+{
+    for(const name of ["fixed", "body"])
+    {
+        const response = await fetch(`http://127.0.0.1:${port}/fonts/authboy-${name}.otf`);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("content-type"), "font/otf");
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), await fs.readFile(path.join(publicDir, `fonts/authboy-${name}.otf`)));
+    }
+});
+
+test("each theme has a locally served favicon", async () =>
+{
+    for(const name of ["classic", "net-link", "pocket-lcd", "phosphor"])
+    {
+        const reply = await request("GET", `/favicon-${name}.svg`);
+        assert.equal(reply.status, 200);
+        assert.equal(reply.headers["content-type"], "image/svg+xml");
+        assert.match(reply.body, /<svg/);
+    }
+});
+
+test("theme API requires a session, validates input and refuses stale changes", async () =>
+{
+    await request("POST", "/api/lock", { body: {} });
+    assert.equal((await request("POST", "/api/settings/theme", { body: { theme: "Net Link" } })).status, 401);
+    const unlocked = await request("POST", "/api/unlock", { body: { password } });
+    const headers = { Cookie: cookieFrom(unlocked) };
+    const revision = unlocked.json.accounts.revision;
+    const invalid = await request("POST", "/api/settings/theme", { headers, body: { theme: "invalid", revision } });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.json.error, "bad_theme");
+    const saved = await request("POST", "/api/settings/theme", { headers, body: { theme: "Phosphor", revision } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.json.theme, "Phosphor");
+    assert.equal(saved.json.accounts.theme, "Phosphor");
+    assert.deepEqual(saved.json.accounts.accounts.map(({ label }: { label: string }) => label),
+        unlocked.json.accounts.accounts.map(({ label }: { label: string }) => label));
+    const stale = await request("POST", "/api/settings/theme", { headers, body: { theme: "Pocket LCD", revision } });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.error, "stale");
+    await request("POST", "/api/lock", { headers, body: {} });
+    assert.equal((await request("GET", "/api/status")).json.theme, "Phosphor");
 });

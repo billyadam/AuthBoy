@@ -20,6 +20,8 @@ async function browser()
     const elements = new Map<string, TestElement>();
     const closeEvents: Array<() => Promise<void>> = [];
     const requests: Request[] = [];
+    const copied: string[] = [];
+    const intervals: Array<{ run: () => void; ms: number }> = [];
     let respond = async (_request: Request): Promise<Reply> => ({
         body: { state: "locked", file: "AuthBoy.srm", size: 32768, theme: "Field Guide" },
     });
@@ -32,7 +34,9 @@ async function browser()
         textContent = "";
         value = "";
         returnValue = "";
-        style = {};
+        style = { setProperty() {} };
+        dataset: Record<string, string> = {};
+        attributes = new Map<string, string>();
         classList = { add() {}, remove() {}, toggle() {} };
         children: TestElement[] = [];
         listeners = new Map<string, Listener[]>();
@@ -50,6 +54,9 @@ async function browser()
         {
             this.listeners.set(type, [...this.listeners.get(type) ?? [], listener]);
         }
+
+        setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+        getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
 
         async emit(type: string): Promise<void>
         {
@@ -86,15 +93,18 @@ async function browser()
     }
 
     const document = {
+        documentElement: new TestElement(),
         activeElement: null as TestElement | null,
+        hasFocus: () => true,
         getElementById: get,
         addEventListener() {},
         createTextNode: (text: string) => Object.assign(new TestElement(), { textContent: text }),
     };
     const context = vm.createContext({
         document,
+        navigator: { clipboard: { writeText: async (text: string) => { copied.push(text); } } },
         encodeText: () => null,
-        setInterval() {},
+        setInterval(run: () => void, ms: number) { intervals.push({ run, ms }); },
         setTimeout() {},
         fetch: async (route: string, options?: { body?: string }) =>
         {
@@ -132,7 +142,9 @@ async function browser()
 
     app.applyStatus(status());
     return {
-        ...app, requests, status, flushCloseEvents,
+        ...app, requests, status, flushCloseEvents, root: document.documentElement, copied,
+        focused: () => document.activeElement,
+        async poll() { intervals.find(({ ms }) => ms === 10_000)!.run(); await setImmediate(); },
         respondWith: (handler: typeof respond) => { respond = handler; },
         async select(action: string)
         {
@@ -236,4 +248,123 @@ test("a stale API response closes the dialog and refreshes the account list", as
     assert.equal(page.requests[1].route, "/api/accounts");
     assert.equal(page.ui.list.children.length, 2);
     assert.equal(page.ui.footerStatus.textContent, "Accounts changed. Please select the account again.");
+});
+
+for(const [theme, id] of [["Field Guide", "field-guide"], ["Classic Original", "classic"],
+    ["Net Link", "net-link"], ["Pocket LCD", "pocket-lcd"], ["Phosphor", "phosphor"]])
+{
+    test(`${theme} applies to locked and unlocked screens and follows a synced save`, async () =>
+    {
+        const page = await browser();
+        page.applyStatus({ state: "locked", file: "AuthBoy.srm", size: 32768, theme });
+        assert.equal(page.root.dataset.theme, id);
+        assert.equal(page.root.dataset.state, "locked");
+        assert.equal(page.ui.themeName.textContent, theme);
+        assert.equal(page.ui.favicon.getAttribute("href"), id === "field-guide" ? "/favicon.svg" : `/favicon-${id}.svg`);
+        const next = page.status("synced");
+        next.theme = next.accounts.theme = theme;
+        page.applyStatus(next);
+        assert.equal(page.root.dataset.theme, id);
+        assert.equal(page.ui.themeSelect.value, theme);
+        page.applyStatus(page.status("changed-back"));
+        assert.equal(page.root.dataset.theme, "field-guide");
+    });
+}
+
+test("unknown and missing save themes safely fall back to Field Guide", async () =>
+{
+    const page = await browser();
+
+    for(const theme of ["Future Theme", "__proto__", null])
+    {
+        page.applyStatus({ state: "locked", file: "AuthBoy.srm", theme });
+        assert.equal(page.root.dataset.theme, "field-guide");
+        assert.equal(page.ui.themeName.textContent, "Field Guide");
+    }
+});
+
+test("theme changes save the current revision, apply after success and prevent duplicate submissions", async () =>
+{
+    const page = await browser();
+    let finish!: (reply: Reply) => void;
+    page.respondWith(() => new Promise((resolve) => { finish = resolve; }));
+    page.ui.themeSelect.value = "Phosphor";
+    const save = page.ui.themeSelect.emit("change");
+    assert.equal(page.ui.themeSelect.disabled, true);
+    assert.equal(page.root.dataset.theme, "field-guide");
+    await page.ui.themeSelect.emit("change");
+    assert.equal(page.requests.length, 1);
+    assert.equal(page.requests[0].route, "/api/settings/theme");
+    assert.equal(page.requests[0].body?.theme, "Phosphor");
+    assert.equal(page.requests[0].body?.revision, "original");
+    const next = page.status("saved");
+    next.theme = next.accounts.theme = "Phosphor";
+    finish({ body: next });
+    await save;
+    assert.equal(page.root.dataset.theme, "phosphor");
+    assert.equal(page.ui.themeSelect.value, "Phosphor");
+    assert.equal(page.ui.themeSelect.disabled, false);
+});
+
+test("a failed theme save restores the saved selection and keeps the appearance", async () =>
+{
+    const page = await browser();
+    page.respondWith(async () => ({ status: 500, body: { error: "write_failed", message: "Couldn't save the file" } }));
+    page.ui.themeSelect.value = "Net Link";
+    await page.ui.themeSelect.emit("change");
+    assert.equal(page.ui.themeSelect.value, "Field Guide");
+    assert.equal(page.root.dataset.theme, "field-guide");
+    assert.equal(page.ui.themeSelect.disabled, false);
+    assert.equal(page.ui.footerStatus.textContent, "Couldn't save the file");
+});
+
+for(const transition of ["lock", "sync"])
+{
+    test(`a delayed theme response cannot replace the screen after ${transition}`, async () =>
+    {
+        const page = await browser();
+        let finish!: (reply: Reply) => void;
+        page.respondWith(() => new Promise((resolve) => { finish = resolve; }));
+        page.ui.themeSelect.value = "Phosphor";
+        const saving = page.ui.themeSelect.emit("change");
+        const saved = page.status("saved");
+        saved.theme = saved.accounts.theme = "Phosphor";
+        const synced = page.status("synced");
+        synced.theme = synced.accounts.theme = "Pocket LCD";
+        page.applyStatus(transition === "sync" ? synced : { state: "locked", file: "AuthBoy.srm", theme: "Pocket LCD" });
+        finish({ body: saved });
+        await saving;
+        assert.equal(page.root.dataset.theme, "pocket-lcd");
+        assert.equal(page.root.dataset.state, transition === "lock" ? "locked" : "unlocked");
+        assert.equal(page.ui.themeSelect.value, "Pocket LCD");
+        assert.equal(page.ui.themeSelect.disabled, false);
+    });
+}
+
+test("code refresh preserves keyboard focus and copies the new code", async () =>
+{
+    const page = await browser();
+    const row = page.ui.list.children[0];
+    const button = row.querySelector(".row-code");
+    button.focus();
+    const next = page.status();
+    next.accounts.accounts[0].code = "654321";
+    page.applyStatus(next);
+    assert.equal(page.ui.list.children[0], row);
+    assert.equal(page.focused(), button);
+    assert.equal(button.textContent, "654 321");
+    assert.equal(button.attributes.get("aria-label"), "Copy code for Alpha: 654 321");
+    await button.emit("click");
+    assert.deepEqual(page.copied, ["654321"]);
+});
+
+test("a focused locked page picks up the theme from a synced save", async () =>
+{
+    const page = await browser();
+    page.applyStatus({ state: "locked", file: "AuthBoy.srm", theme: "Field Guide" });
+    page.respondWith(async () => ({ body: { state: "locked", file: "AuthBoy.srm", theme: "Net Link" } }));
+    await page.poll();
+    assert.equal(page.requests[0].route, "/api/status");
+    assert.equal(page.root.dataset.theme, "net-link");
+    assert.equal(page.root.dataset.state, "locked");
 });

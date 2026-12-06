@@ -7,7 +7,32 @@ Copy the file to and from the handheld however you like (sync tool, SD card, ...
 - Codes with a countdown; click a code to copy it
 - Add, rename, change key, delete, move (custom order), sort A-Z / Z-A / Custom
 - Show secret: after re-entering the password, the account's `otpauth://` QR Code and Base32 key
-- The theme, clock settings and password stay as the console set them (change those on the console)
+- All five console themes, applied to the entire page, including the unlock screen and dialogs
+- A theme selector that saves the choice in the handheld's save format
+- Clock settings and password stay as the console set them (change those on the console)
+
+## Themes
+
+The page follows the theme in the save file. Change it with **Theme** above the account
+list after unlocking; it is written immediately, with the same backup and sync-conflict
+checks as account edits. Sync the save back to the handheld to use the theme there too.
+The page follows themes changed on the handheld or in another tab, including while locked.
+
+| Theme | Appearance |
+|---|---|
+| Field Guide | Warm striped background, red header, colored circular badges, yellow selections and beveled panels. |
+| Classic Original | Plain navy screen, white console lettering, text countdown, `>` selection cursor and blue popup panels. |
+| Net Link | Blue grid, slanted cyan title tab and buttons, colored chip edges, cyan code slots and green selection outlines. |
+| Pocket LCD | Four green shades, segmented countdown, dotted separators, inverted selections and a checkerboard modal backdrop. |
+| Phosphor | Amber terminal lettering, block countdown, dot leaders, dashed rules, double borders and a faint stationary raster. |
+
+The console's bitmap fonts are included as local outline fonts (see
+[`public/fonts/README.md`](public/fonts/README.md) for their source and zlib license).
+QR colors follow the console, with dark modules on a light background and a complete
+four-module quiet zone. Narrow screens put account names above the codes and controls.
+Keyboard focus follows each theme's selection treatment; reduced-motion preferences
+disable countdown pulsing and movement. Some palette shades are slightly adjusted
+to keep small text readable.
 
 ## Requirements
 
@@ -103,6 +128,7 @@ directly (type stripping); the browser scripts are served the same way.
 | `server/store.ts` | The `.srm` file, unlocking, changes, safe writes |
 | `server/app.ts`, `server/main.ts` | HTTP routes and request checks; start-up |
 | `public/` | The page; `qr.ts` is a port of the console's QR Code generator |
+| `public/fonts/` | Local outline conversions of the console's bitmap fonts and their license |
 
 ## Tests
 
@@ -114,3 +140,21 @@ The crypto and TOTP code is checked against the same official vectors as the con
 (RFC 9106, draft-irtf-cfrg-xchacha, RFC 4226, RFC 6238, RFC 4648). The save format is checked
 field by field at the console's struct offsets, plus round trips, torn slots, version 3 upgrades
 and rejected unencrypted saves.
+
+Theme tests cover save-format values, preserved account keys and settings, locked and stale
+requests, theme changes received from sync, failed writes, and delayed responses after locking.
+
+For the optional visual checks, install the review tools outside the app:
+
+```sh
+npm install --prefix /tmp/authboy-theme-tools --no-save playwright @axe-core/playwright jsqr
+PLAYWRIGHT_BROWSERS_PATH=/tmp/authboy-theme-browsers node /tmp/authboy-theme-tools/node_modules/playwright/cli.js install chromium --only-shell
+AUTHBOY_REVIEW_TOOLS=/tmp/authboy-theme-tools PLAYWRIGHT_BROWSERS_PATH=/tmp/authboy-theme-browsers node tools/review-themes.mjs
+```
+
+Run this from `web/`. It uses a temporary synthetic save, starts its own local server,
+and closes the browser and server when finished. It never reads `web/.env` or your save.
+The review checks every theme at desktop, 375 px and 320 px widths, account-control
+overflow, persistence after a lock/reload, QR decoding, keyboard selection, reduced motion,
+high contrast, and WCAG A/AA accessibility with axe. Screenshots and a JSON report go to
+the printed temporary directory (or the directory passed as the first argument).

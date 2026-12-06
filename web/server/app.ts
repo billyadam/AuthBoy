@@ -32,6 +32,12 @@ const staticFiles: Record<string, { file: string; type: string }> = {
     "/qr.js": { file: "qr.ts", type: "text/javascript; charset=utf-8" },
     "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
     "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
+    "/favicon-classic.svg": { file: "favicon-classic.svg", type: "image/svg+xml" },
+    "/favicon-net-link.svg": { file: "favicon-net-link.svg", type: "image/svg+xml" },
+    "/favicon-pocket-lcd.svg": { file: "favicon-pocket-lcd.svg", type: "image/svg+xml" },
+    "/favicon-phosphor.svg": { file: "favicon-phosphor.svg", type: "image/svg+xml" },
+    "/fonts/authboy-fixed.otf": { file: "fonts/authboy-fixed.otf", type: "font/otf" },
+    "/fonts/authboy-body.otf": { file: "fonts/authboy-body.otf", type: "font/otf" },
 };
 
 export interface AppOptions
@@ -146,7 +152,7 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
         allowedOrigins.add(externalOrigin);
     }
 
-    const compiled = new Map<string, string>();
+    const compiled = new Map<string, string | Buffer>();
 
     async function serveStatic(response: http.ServerResponse, route: { file: string; type: string }): Promise<void>
     {
@@ -154,8 +160,8 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
 
         if(body === undefined)
         {
-            const source = await fs.readFile(path.join(options.publicDir, route.file), "utf8");
-            body = route.file.endsWith(".ts") ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
+            const source = await fs.readFile(path.join(options.publicDir, route.file));
+            body = route.file.endsWith(".ts") ? stripTypeScriptTypes(source.toString("utf8"), { mode: "strip" }) : source;
             compiled.set(route.file, body);
         }
 
@@ -253,6 +259,10 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
 
         case "/api/settings/sort":
             await store.setSort(revision, body.sort);
+            break;
+
+        case "/api/settings/theme":
+            await store.setTheme(revision, body.theme);
             break;
 
         case "/api/accounts/reveal":

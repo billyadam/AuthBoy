@@ -1,19 +1,33 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="field-guide">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <title>AuthBoy</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link id="favicon" rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/app.js"></script>
 </head>
 <body>
+    <svg class="svg-defs" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+        <symbol id="lock-boy" viewBox="0 0 16 16">
+            <path class="logo-outline logo-shackle" d="M4 1h8v1h1v5h-2V3H5v4H3V2h1z"/>
+            <path class="logo-metal logo-shackle" d="M5 2h6v1H5zM4 2h1v5H4zM11 2h1v5h-1z"/>
+            <path class="logo-outline" d="M2 7h12v8H2z"/>
+            <path class="logo-body" d="M3 8h10v6H3z"/>
+            <path class="logo-shade" d="M3 13h10v1H3z"/>
+            <path class="logo-screen" d="M4 9h5v3H4z"/>
+            <path class="logo-button" d="M10 10h2v2h-2z"/>
+        </symbol>
+    </svg>
     <header class="header">
         <div class="header-title">
-            <img src="/favicon.svg" alt="" class="header-logo">
-            <h1>AuthBoy</h1>
+            <svg class="header-logo" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><use href="#lock-boy"/></svg>
+            <div class="header-copy">
+                <h1>AuthBoy</h1>
+                <p class="header-theme" id="theme-name">Field Guide</p>
+            </div>
         </div>
         <div class="header-clock">
             <span id="clock-time">--:--:--</span>
@@ -31,7 +45,7 @@
         </section>
 
         <section id="screen-unlock" class="screen card unlock" hidden>
-            <img src="/favicon.svg" alt="" class="unlock-logo" id="unlock-logo">
+            <svg class="unlock-logo" id="unlock-logo" aria-hidden="true" focusable="false" viewBox="0 0 16 16"><use href="#lock-boy"/></svg>
             <h2>Welcome back!</h2>
             <p class="dim">Enter your password to unlock <code id="unlock-file"></code></p>
             <form id="unlock-form" autocomplete="off">
@@ -43,9 +57,10 @@
         </section>
 
         <section id="screen-list" class="screen" hidden>
-            <div class="time-row">
+            <div class="time-row" role="timer" aria-label="Time until codes refresh" aria-live="off">
                 <span class="time-tag">TIME</span>
                 <div class="time-track"><div class="time-bar" id="time-bar"></div></div>
+                <span class="time-ascii" id="time-ascii" aria-hidden="true">###############</span>
                 <span class="time-label" id="time-label">30 s</span>
             </div>
 
@@ -59,8 +74,19 @@
                         <option value="custom">Custom</option>
                     </select>
                 </label>
-                <span class="toolbar-gap"></span>
                 <button type="button" class="button" id="lock-button">Lock</button>
+            </div>
+
+            <div class="appearance">
+                <label for="theme-select">Theme</label>
+                <select id="theme-select" aria-describedby="theme-hint">
+                    <option>Classic Original</option>
+                    <option selected>Field Guide</option>
+                    <option>Net Link</option>
+                    <option>Pocket LCD</option>
+                    <option>Phosphor</option>
+                </select>
+                <span id="theme-hint">Handheld follows after syncing.</span>
             </div>
 
             <ol id="account-list" class="account-list"></ol>
@@ -78,6 +104,7 @@
         <li class="row">
             <span class="badge"></span>
             <span class="row-name"></span>
+            <span class="row-leader" aria-hidden="true"></span>
             <button type="button" class="row-code" title="Copy code"></button>
             <span class="row-actions">
                 <button type="button" class="icon-button move-up" title="Move up" aria-label="Move up">&#9650;</button>
@@ -88,7 +115,7 @@
     </template>
 
     <!-- Options for one account -->
-    <dialog id="menu-dialog" class="dialog">
+    <dialog id="menu-dialog" class="dialog" aria-labelledby="menu-title">
         <form method="dialog">
             <h3 id="menu-title"></h3>
             <div class="menu">
@@ -102,7 +129,7 @@
     </dialog>
 
     <!-- Add / rename / change key / delete / show secret: one form, fields shown as needed -->
-    <dialog id="form-dialog" class="dialog">
+    <dialog id="form-dialog" class="dialog" aria-labelledby="form-title">
         <form id="edit-form" autocomplete="off">
             <h3 id="form-title"></h3>
             <p id="form-text" class="dim"></p>
@@ -128,7 +155,7 @@
         </form>
     </dialog>
 
-    <dialog id="secret-dialog" class="dialog secret">
+    <dialog id="secret-dialog" class="dialog secret" aria-labelledby="secret-title">
         <form method="dialog">
             <h3 id="secret-title"></h3>
             <div id="secret-qr" class="qr"></div>

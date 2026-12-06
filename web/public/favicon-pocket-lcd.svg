@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- "Lock Boy": a padlock whose body is a handheld (the console's logo, 16x16) -->
+  <path fill="#183020" d="M4 1h8v1h1v5h-2V3H5v4H3V2h1z"/>
+  <path fill="#a8c890" d="M5 2h6v1H5zM4 2h1v5H4zM11 2h1v5h-1z"/>
+  <rect x="2" y="7" width="12" height="8" fill="#183020"/>
+  <rect x="3" y="8" width="10" height="6" fill="#507850"/>
+  <rect x="3" y="13" width="10" height="1" fill="#183020"/>
+  <rect x="4" y="9" width="5" height="3" fill="#a8c890"/>
+  <rect x="10" y="10" width="2" height="2" fill="#e8f0d0"/>
+</svg>
